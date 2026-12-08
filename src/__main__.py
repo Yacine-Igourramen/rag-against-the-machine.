@@ -4,6 +4,9 @@ import json
 from pydantic import BaseModel
 from pathlib import Path
 import fire
+from model import LLM_Model, torch
+import math
+from tqdm import tqdm
 
 class Data(BaseModel):
     data: str
@@ -72,10 +75,49 @@ def chunk(max_chunk_size=2000):
         json.dump([item.model_dump() for item in data], f, indent=4)
 
 
-def search(query=""):
+def idf(q, documents):
+    count = 0
+    for doc in documents:
+        if torch.count_nonzero(doc["data"] == q).item() > 0:
+            count += 1
+    result = 1 + ((len(documents) - count + 0.5) / (count + 0.5))
+
+    return math.log(result)
+
+
+def frequency(q, document):
+    return torch.count_nonzero(document == q).item()
+
+
+def second_part(q, document, k, b, avg_doc_len):
+    fre = frequency(q, document["data"])
+    return (fre * (k + 1)) / (fre + k * ((1 - b) + (b * (document["len"]/avg_doc_len))))
+
+
+def BM25(query, documents):
+    average = sum([x["len"] for x in documents]) / len(documents)
+    for d in tqdm(documents, desc="Searching", unit="doc"):
+        bm = 0
+        for q in query:
+            bm += idf(q, documents) * second_part(q, d, 1, 0.75, average)
+        d["score"] = bm
+
+
+
+def search(query="", k=5):
+    model = LLM_Model()
+    traversable = []
     data_path = Path("data/processed/data.json")
     with open(data_path, "r") as f:
         data = json.load(f)
+    for i in data:
+        traversable.append({"data":model.encode(i["data"]).squeeze(0), "len": i['length']})
+    BM25(model.encode(query).squeeze(0), traversable)
+    top = sorted(traversable, key=lambda x: x["score"], reverse=True)
+    for i in top[:k]:
+        print(f"\nchunk = {model.decode(i["data"])}\n")
+
+    
 
 
 if __name__ == "__main__":
