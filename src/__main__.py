@@ -77,7 +77,7 @@ def chunk(max_chunk_size=2000):
 
 def idf(q, documents):
     count = 0
-    for doc in documents:
+    for doc in tqdm(documents, desc="documenting", unit="doc"):
         if torch.count_nonzero(doc["data"] == q).item() > 0:
             count += 1
     result = 1 + ((len(documents) - count + 0.5) / (count + 0.5))
@@ -85,21 +85,21 @@ def idf(q, documents):
     return math.log(result)
 
 
-def frequency(q, document):
-    return torch.count_nonzero(document == q).item()
-
-
-def second_part(q, document, k, b, avg_doc_len):
-    fre = frequency(q, document["data"])
-    return (fre * (k + 1)) / (fre + k * ((1 - b) + (b * (document["len"]/avg_doc_len))))
+def second_part(document, frequency, k, b, avg_doc_len):
+    return (frequency * (k + 1)) / (frequency + k * ((1 - b) + (b * (len(document["data"])/avg_doc_len))))
 
 
 def BM25(query, documents):
-    average = sum([x["len"] for x in documents]) / len(documents)
+    average = sum([len(x["data"]) for x in documents]) / len(documents)
+    query = {
+        q: idf(q, documents)
+        for q in tqdm(query, desc="quering", unit="q")
+    }
     for d in tqdm(documents, desc="Searching", unit="doc"):
         bm = 0
-        for q in query:
-            bm += idf(q, documents) * second_part(q, d, 1, 0.75, average)
+        for q, id in query.items():
+            fre = torch.count_nonzero(d["data"] == q).item()
+            bm += id * second_part(d, fre, 1, 0.75, average)
         d["score"] = bm
 
 
@@ -111,7 +111,7 @@ def search(query="", k=5):
     with open(data_path, "r") as f:
         data = json.load(f)
     for i in data:
-        traversable.append({"data":model.encode(i["data"]).squeeze(0), "len": i['length']})
+        traversable.append({"data":model.encode(i["data"]).squeeze(0)})
     BM25(model.encode(query).squeeze(0), traversable)
     top = sorted(traversable, key=lambda x: x["score"], reverse=True)
     for i in top[:k]:
