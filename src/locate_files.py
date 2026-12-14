@@ -5,7 +5,7 @@ a = 15
 
 
 def list_files():
-    root = "vllm-0.10.1"
+    root = "data/raw/vllm-0.10.1"
 
     python_files = []
     markdown_files = []
@@ -18,7 +18,7 @@ def list_files():
             if filename.endswith(".py"):
                 python_files.append(path)
 
-            elif filename.endswith(".md"):
+            elif filename.endswith((".md",".txt")) :
                 markdown_files.append(path)
 
     return python_files, markdown_files

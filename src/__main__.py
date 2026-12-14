@@ -1,5 +1,5 @@
 from locate_files import list_files
-from validation import MinimalSource
+from validation import MinimalSource, MinimalSearchResults, StudentSearchResults
 import json
 from pydantic import BaseModel
 from pathlib import Path
@@ -7,11 +7,13 @@ import fire
 from model import LLM_Model, torch
 import math
 from tqdm import tqdm
+from typing import List
 
 class Data(BaseModel):
     data: str
     path: str
     length: int
+    index: int
 
 
 def chunk(max_chunk_size=2000):
@@ -20,6 +22,7 @@ def chunk(max_chunk_size=2000):
     chunks = []
     data = []
     files = py + mark
+    a = 0
     for path in files:
         with open(path, "r") as f:
             content = f.read()
@@ -61,7 +64,8 @@ def chunk(max_chunk_size=2000):
 
         for i, j in new_p:
             chunks.append(MinimalSource(file_path=path, first_character_index=i, last_character_index=j-1))
-            data.append(Data(data=content[i: j], path=path, length=j-i))
+            data.append(Data(data=content[i: j], path=path, length=j-i, index=a))
+            a+=1
 
     index_path = Path("data/processed/index.json")
     data_path = Path("data/processed/data.json")
@@ -77,7 +81,7 @@ def chunk(max_chunk_size=2000):
 
 def idf(q, documents):
     count = 0
-    for doc in tqdm(documents, desc="documenting", unit="doc"):
+    for doc in documents:
         if torch.count_nonzero(doc["data"] == q).item() > 0:
             count += 1
     result = 1 + ((len(documents) - count + 0.5) / (count + 0.5))
@@ -93,9 +97,9 @@ def BM25(query, documents):
     average = sum([len(x["data"]) for x in documents]) / len(documents)
     query = {
         q: idf(q, documents)
-        for q in tqdm(query, desc="quering", unit="q")
+        for q in query
     }
-    for d in tqdm(documents, desc="Searching", unit="doc"):
+    for d in documents:
         bm = 0
         for q, id in query.items():
             fre = torch.count_nonzero(d["data"] == q).item()
@@ -108,20 +112,54 @@ def search(query="", k=5):
     model = LLM_Model()
     traversable = []
     data_path = Path("data/processed/data.json")
+    index_path = Path("data/processed/index.json")
     with open(data_path, "r") as f:
         data = json.load(f)
+    with open(index_path, "r") as f:
+        index = json.load(f)
     for i in data:
-        traversable.append({"data":model.encode(i["data"]).squeeze(0)})
+        traversable.append({"data":model.encode(i["data"]).squeeze(0), "index":i["index"]})
     BM25(model.encode(query).squeeze(0), traversable)
     top = sorted(traversable, key=lambda x: x["score"], reverse=True)
+    returns = []
     for i in top[:k]:
-        print(f"\nchunk = {model.decode(i["data"])}\n")
+        returns.append(index[i["index"]])
+    return returns
 
-    
 
+def search_dataset(dataset_path, save_directory, k=5):
+    with open(dataset_path, "r") as f:
+        questions = json.load(f)
+    model = LLM_Model()
+    lst = []
+    data_path = Path("data/processed/data.json")
+    index_path = Path("data/processed/index.json")
+    with open(data_path, "r") as f:
+        data = json.load(f)
+    with open(index_path, "r") as f:
+        index = json.load(f)
+    objects = []
+    for i in data:
+        lst.append({"data":model.encode(i["data"]).squeeze(0), "index":i["index"]})
+    for question in tqdm(questions["rag_questions"], desc="searching", unit="question"):
+        traversable = lst.copy()
+        BM25(model.encode(question["question"]).squeeze(0), traversable)
+        top = sorted(traversable, key=lambda x: x["score"], reverse=True)
+        returns = []
+        for i in top[:k]:
+            src = index[i["index"]]
+            returns.append(MinimalSource(file_path=src["file_path"], first_character_index=src["first_character_index"], last_character_index=src["last_character_index"]))
+        objects.append(MinimalSearchResults(question=question["question"], question_id=question["question_id"],retrieved_sources=returns))
+
+    answer_path = Path(f"{save_directory}/dataset_docs_public.json")
+    answer_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(answer_path, "w") as f:
+        json.dump(StudentSearchResults(search_results=objects, k=k).model_dump(), fp=f, indent=4)
 
 if __name__ == "__main__":
     fire.Fire({
         "index":chunk,
-        "search":search
+        "search":search,
+        "search_dataset":search_dataset
     })
