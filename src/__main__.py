@@ -1,5 +1,5 @@
 from locate_files import list_files
-from validation import MinimalSource, MinimalSearchResults, StudentSearchResults
+from validation import MinimalSource, MinimalSearchResults, StudentSearchResults, MinimalAnswer, StudentSearchResultsAndAnswer
 import json
 from pydantic import BaseModel
 from pathlib import Path
@@ -107,7 +107,6 @@ def BM25(query, documents):
         d["score"] = bm
 
 
-
 def search(query="", k=5):
     model = LLM_Model()
     traversable = []
@@ -123,7 +122,8 @@ def search(query="", k=5):
     top = sorted(traversable, key=lambda x: x["score"], reverse=True)
     returns = []
     for i in top[:k]:
-        returns.append(index[i["index"]])
+        src = index[i["index"]]
+        returns.append(MinimalSource(file_path=src["file_path"], first_character_index=src["first_character_index"], last_character_index=src["last_character_index"]))
     return returns
 
 
@@ -157,9 +157,66 @@ def search_dataset(dataset_path, save_directory, k=5):
     with open(answer_path, "w") as f:
         json.dump(StudentSearchResults(search_results=objects, k=k).model_dump(), fp=f, indent=4)
 
+
+def answer(query="", k=5):
+    model = LLM_Model()
+    traversable = []
+    data_path = Path("data/processed/data.json")
+    index_path = Path("data/processed/index.json")
+    with open(data_path, "r") as f:
+        data = json.load(f)
+    with open(index_path, "r") as f:
+        index = json.load(f)
+    for i in data:
+        traversable.append({"data":model.encode(i["data"]).squeeze(0), "index":i["index"]})
+    BM25(model.encode(query).squeeze(0), traversable)
+    top = sorted(traversable, key=lambda x: x["score"], reverse=True)
+    returns = []
+    for i in top[:k]:
+        src = index[i["index"]]
+        returns.append(MinimalSource(file_path=src["file_path"], first_character_index=src["first_character_index"], last_character_index=src["last_character_index"]))
+    return returns
+
+
+def answer_dataset(dataset_path, save_directory, k=5):
+    with open(dataset_path, "r") as f:
+        questions = json.load(f)
+    model = LLM_Model()
+    lst = []
+    data_path = Path("data/processed/data.json")
+    index_path = Path("data/processed/index.json")
+    with open(data_path, "r") as f:
+        data = json.load(f)
+    with open(index_path, "r") as f:
+        index = json.load(f)
+    objects = []
+    for i in data:
+        lst.append({"data":model.encode(i["data"]).squeeze(0), "index":i["index"]})
+    for question in tqdm(questions["rag_questions"], desc="searching", unit="question"):
+        traversable = lst.copy()
+        tokens = model.encode(question["question"])
+        BM25(tokens.squeeze(0), traversable)
+        top = sorted(traversable, key=lambda x: x["score"], reverse=True)
+        returns = []
+        for i in top[:k]:
+            src = index[i["index"]]
+            returns.append(MinimalSource(file_path=src["file_path"], first_character_index=src["first_character_index"], last_character_index=src["last_character_index"]))
+        tokens = model.encode(question["question"] + str(returns))
+        print(question["question"] + str(returns))
+        objects.append(MinimalAnswer(question=question["question"], question_id=question["question_id"],retrieved_sources=returns, answer=model.generate(tokens)))
+
+    answer_path = Path(f"{save_directory}/dataset_docs_public.json")
+    answer_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(answer_path, "w") as f:
+        json.dump(StudentSearchResultsAndAnswer(search_results=objects, k=k).model_dump(), fp=f, indent=4)
+
+
 if __name__ == "__main__":
     fire.Fire({
         "index":chunk,
         "search":search,
-        "search_dataset":search_dataset
+        "search_dataset":search_dataset,
+        "answer":answer,
+        "answer_dataset":answer_dataset
     })

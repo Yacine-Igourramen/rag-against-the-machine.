@@ -42,3 +42,15 @@ class LLM_Model:
         if isinstance(ids, torch.Tensor):
             ids = ids.tolist()
         return self._tokenizer.decode(ids, skip_special_tokens=True)
+
+    @torch.inference_mode()
+    def generate(self, query):
+
+        outputs = self._model.generate(
+            query,
+            max_new_tokens=500,
+            eos_token_id=self._tokenizer.eos_token_id
+        )
+
+        generated = outputs[0, query.shape[-1]:]
+        return self.decode(generated)
