@@ -198,12 +198,14 @@ def answer_dataset(dataset_path, save_directory, k=5):
         BM25(tokens.squeeze(0), traversable)
         top = sorted(traversable, key=lambda x: x["score"], reverse=True)
         returns = []
+        contexts = []
         for i in top[:k]:
             src = index[i["index"]]
+            contexts.append(data[i["index"]]["data"])
             returns.append(MinimalSource(file_path=src["file_path"], first_character_index=src["first_character_index"], last_character_index=src["last_character_index"]))
-        tokens = model.encode(question["question"] + str(returns))
-        print(question["question"] + str(returns))
-        objects.append(MinimalAnswer(question=question["question"], question_id=question["question_id"],retrieved_sources=returns, answer=model.generate(tokens)))
+        answer = model.generate(question, contexts)
+        print(answer)
+        objects.append(MinimalAnswer(question=question["question"], question_id=question["question_id"],retrieved_sources=returns, answer=answer))
 
     answer_path = Path(f"{save_directory}/dataset_docs_public.json")
     answer_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,5 @@
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedTokenizer, PreTrainedModel, logging
-from huggingface_hub import hf_hub_download
 
 class LLM_Model:
     def __init__(self, model_name: str = "Qwen/Qwen3-0.6B"):
@@ -38,19 +37,52 @@ class LLM_Model:
 
 
     def decode(self, ids: torch.Tensor | list[int]) -> str:
-        """Inverse of :py:meth:`encode`. Removes special tokens."""
         if isinstance(ids, torch.Tensor):
             ids = ids.tolist()
         return self._tokenizer.decode(ids, skip_special_tokens=True)
 
+
     @torch.inference_mode()
-    def generate(self, query):
+    def generate(self, query, context):
+        context = "\n\n".join(context)
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a technical assistant. "
+                    "Answer the question using the provided context. "
+                    "Do not invent information. "
+                    "If the context doesn't contain the answer, say so."
+                    "answer directely from the retrived sources do not explain your thinking"
+                )
+            },
+            {
+                "role": "user",
+                "content": f"""
+                    Context:
+                    {context}
+
+                    Question:
+                    {query}
+                """
+            }
+        ]
+
+        inputs = self._tokenizer.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_tensors="pt",
+            return_dict=True,
+            enable_thinking=False
+        ).to(self._device)
 
         outputs = self._model.generate(
-            query,
+            **inputs,
             max_new_tokens=500,
-            eos_token_id=self._tokenizer.eos_token_id
+            do_sample=False
         )
 
-        generated = outputs[0, query.shape[-1]:]
+        generated = outputs[0, inputs["input_ids"].shape[-1]:]
         return self.decode(generated)
