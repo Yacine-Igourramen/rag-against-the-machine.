@@ -103,7 +103,7 @@ def BM25(query, documents):
         bm = 0
         for q, id in query.items():
             fre = torch.count_nonzero(d["data"] == q).item()
-            bm += id * second_part(d, fre, 1, 0.75, average)
+            bm += id * second_part(d, fre, k=1.8, b=0.5, avg_doc_len=average)
         d["score"] = bm
 
 
